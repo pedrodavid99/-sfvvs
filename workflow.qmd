@@ -1,0 +1,664 @@
+---
+title: "Pricing Game Workflow"
+format: html
+---
+
+## Setup
+
+This document assumes dependencies are installed and the `.venv` interpreter is selected.
+
+```{python}
+#| echo: false
+import sys, json, os
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
+from pg_utils.methods import parse_json, calculate_means_with_factors, validate_rating_structure, aggregate_by_group, calculate_loss_ratio, get_rating_variables, consolidate_variables_and_bands, prepare_consolidation_predictions, glm_to_rating_structure, calculate_retention_probability, retention_analysis_by_variable
+from pg_utils.charts import loss_ratio_chart, pure_premium_chart, frequency_chart, severity_chart, relativities_chart, rating_relativities_chart, observed_vs_predicted_chart, premium_delta_histogram, retention_analysis_chart, profitability_comparison_chart
+from pg_utils.glm_utils import compare_lr_test_glm, create_bands_from_quantiles, apply_bands, band_numeric_variables, compare_add_one_variable, calculate_observed_vs_predicted, create_manual_bands, extract_relativities_table, build_glm_formula
+
+# Set pandas display options for European formatting
+pd.options.display.float_format = lambda x: f'{x:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+print(f"Python {sys.version}")
+```
+
+## Load data
+
+-   Read CSV loss data
+-   Display column names
+-   Display metadata (basic inferred summary)
+
+```{python}
+# Load loss data CSV
+df = pd.read_csv('files/loss_data.csv')
+print(f"Loaded {len(df):,} records with {len(df.columns)} columns")
+df.head()
+```
+
+## Portfolio Summary
+
+```{python}
+# Calculate portfolio-level metrics
+metrics = {
+    'Policy Count': f"{len(df):,}",
+    'Total Exposure': f"{df['exposure'].sum():,.2f}",
+    'Total Claim Counts': f"{df['claim_counts'].sum():,}",
+    'Total Loss Amount': f"${df['loss_amt'].sum():,.2f}",
+    'Total Commercial Premium': f"${df['commercial_premium'].sum():,.2f}",
+    'Average Commercial Premium': f"${(df['commercial_premium'].sum() / len(df)):.2f}",
+    'Loss Ratio': f"{(df['loss_amt'].sum() / df['commercial_premium'].sum() * 100):.2f}%",
+    'Pure Premium': f"${(df['loss_amt'].sum() / df['exposure'].sum()):.2f}"
+}
+
+# Display as a formatted table
+pd.DataFrame(list(metrics.items()), columns=['Metric', 'Value'])
+```
+
+## Read current rating structure
+
+-   Read JSON file
+-   Display JSON and validation results
+
+```{python}
+# Load rating structure JSON
+rating = parse_json('files/rating_structure.json')
+validation = validate_rating_structure(rating)
+print(json.dumps(rating, indent=2))
+validation
+```
+
+## Univariate analysis
+
+```{python}
+# Get rating variables using helper function
+rating_vars = get_rating_variables(df)
+
+# Select variable for analysis (default to first categorical variable)
+print(rating_vars['all'])
+selected_var = rating_vars['all'][5]
+print(selected_var)
+```
+
+```{python}
+# Aggregate data by selected variable
+grouped = df.groupby(selected_var).agg({
+    'exposure': 'sum',
+    'commercial_premium': 'sum',
+    'loss_amt': 'sum',
+    'claim_counts': 'sum',
+    'policy_id': 'count'  # Count of policies
+}).reset_index()
+
+grouped.columns = [selected_var, 'exposure', 'total_premium', 'loss_amt', 'claim_counts', 'policy_count']
+
+# Calculate derived metrics
+grouped['avg_premium'] = grouped['total_premium'] / grouped['policy_count']
+grouped['loss_ratio'] = (grouped['loss_amt'] / grouped['total_premium'] * 100).round(2)
+grouped['pure_premium'] = (grouped['loss_amt'] / grouped['exposure']).round(2)
+grouped['frequency'] = (grouped['claim_counts'] / grouped['exposure']).round(4)
+grouped['severity'] = (grouped['loss_amt'] / grouped['claim_counts'].replace(0, float('nan'))).round(2)
+
+# Display summary table
+print(f"\nSummary for {selected_var}:")
+display_cols = [selected_var, 'policy_count', 'exposure', 'total_premium', 'avg_premium', 
+                'loss_amt', 'loss_ratio', 'pure_premium', 'frequency', 'severity']
+grouped[display_cols].round(2)
+```
+
+```{python}
+# Loss Ratio chart
+loss_ratio_chart(grouped, selected_var).show()
+```
+
+```{python}
+# Pure Premium chart
+pure_premium_chart(grouped, selected_var).show()
+```
+
+```{python}
+# Frequency chart
+frequency_chart(grouped, selected_var).show()
+```
+
+```{python}
+# Severity chart
+severity_chart(grouped, selected_var).show()
+```
+
+## Multivariate Analysis
+
+### Frequency GLM
+
+#### Data Preparation
+
+```{python}
+# Prepare frequency dataset (all policies)
+frequency_dataset = df.copy()
+print(f"Frequency dataset: {len(frequency_dataset):,} policies")
+
+# Identify numeric variables for potential banding
+numeric_vars = rating_vars['numeric']
+categorical_vars = rating_vars['categorical']
+print(f"\nNumeric variables: {numeric_vars}")
+print(f"Categorical variables: {categorical_vars}")
+```
+
+
+#### Banding Numeric Variables
+
+```{python}
+# Band all numeric variables at once
+n_quantiles = 4  # Number of quantiles (4 = quartiles, 5 = quintiles, etc.)
+
+# Apply banding to frequency dataset
+frequency_dataset, freq_bands = band_numeric_variables(frequency_dataset, numeric_vars, n_quantiles)
+
+# Display available banded variables
+banded_vars = [col for col in frequency_dataset.columns if col.endswith('_band')]
+print(f"Created {len(banded_vars)} banded variables: {', '.join(banded_vars)}")
+
+# Show sample of banded columns
+display_cols = ['policy_id'] + banded_vars
+frequency_dataset[display_cols].head()
+
+# Example: Create custom bands for a numeric variable
+# Specify the variable and cutoff points (0 and inf are added automatically)
+# manual_band_var = 'driver_age'
+# manual_cutpoints = [25, 35, 45, 50, 65]  # Creates bands: 0-25, 25-35, 35-50, 50-65, 65-inf
+
+# Apply manual banding (updates or creates the _band column)
+# frequency_dataset, manual_bands = create_manual_bands(
+#    frequency_dataset, 
+#    manual_band_var, 
+#    manual_cutpoints
+# )
+
+# The banded column is now updated in frequency_dataset
+# You can re-run the GLM model with the new banding if needed
+```
+
+#### Model Building
+
+```{python}
+# Build the frequency model formula
+# List all available risk variables explicitly (assuming previous chunks were run)
+risk_variables = ['province', 'body_type', 'vehicle_make', 'vehicle_color', 'vehicle_transmission', 'driver_age_band', 'vehicle_age_band', 'horsepower_band']
+
+# Select variables for the frequency model
+selected_vars_freq = ['horsepower_band', 'driver_age_band']
+
+# Build GLM formula with highest-weight base levels
+freq_formula = build_glm_formula(
+    response_var='claim_counts',
+    risk_variables=selected_vars_freq,
+    data=frequency_dataset,
+    offset_col='exposure',
+    reference_level='highest_weight'
+)
+
+# Fit the model
+freq_model = smf.glm(
+    formula=freq_formula,
+    data=frequency_dataset,
+    family=sm.families.Poisson(),
+    offset=np.log(frequency_dataset['exposure'])
+).fit()
+
+print(freq_model.summary())
+```
+
+#### Variable Selection (LR Tests)
+
+```{python}
+# Test adding each available variable to the baseline model
+vars_to_test_freq = [v for v in risk_variables if v not in selected_vars_freq]
+
+if vars_to_test_freq:
+    print(f"Baseline model deviance: {freq_model.deviance:.2f}")
+    
+    # Use utility function to test all variables
+    lr_results_freq = compare_add_one_variable(
+        baseline_model=freq_model,
+        baseline_formula=freq_formula,
+        variables_to_test=vars_to_test_freq,
+        data=frequency_dataset,
+        family=sm.families.Poisson(),
+        offset=np.log(frequency_dataset['exposure'])
+    )
+    
+    if not lr_results_freq.empty:
+        print(f"\nLikelihood Ratio Tests - Adding single variables to baseline model:")
+        print(lr_results_freq.to_string(index=False))
+else:
+    print("\nAll variables already in model")
+```
+
+#### Model Relativities Table
+
+```{python}
+# Extract relativities table and base levels using utility function
+freq_relativities_df, freq_base_levels = extract_relativities_table(freq_model, selected_vars_freq, frequency_dataset)
+
+# For later use in charts
+frequency_relativities = np.exp(freq_model.params)
+ci_lower = np.exp(freq_model.conf_int()[0])
+ci_upper = np.exp(freq_model.conf_int()[1])
+
+# Display the relativities table
+print("Frequency Model Relativities (exp(β)):")
+print(freq_relativities_df.round(3).to_string())
+
+# Display base levels
+if freq_base_levels:
+    print("\nBase levels (Relativity = 1.0):")
+    for var, level in freq_base_levels.items():
+        print(f"  {var}: {level}")
+```
+
+#### Relativity Visualization
+
+```{python}
+# Select a variable to visualize relativities
+if selected_vars_freq:
+    # Try to select a variable that has parameters in the model
+    freq_relativity_var = selected_vars_freq[1] if len(selected_vars_freq) > 1 else selected_vars_freq[0]  # Change index to select different variable
+    
+    if freq_relativity_var:
+        print(f"Displaying frequency relativities for: {freq_relativity_var}")
+        # Get base level for this variable if it exists  
+        freq_base_level_for_var = freq_base_levels.get(freq_relativity_var, None)
+        relativities_chart(frequency_relativities, ci_lower, ci_upper, freq_relativity_var, freq_base_level_for_var).show()
+else:
+    print("No variables in model to display relativities")
+```
+
+#### Predictions
+
+```{python}
+# Calculate predictions from the fitted model
+frequency_dataset['predicted_claim_counts'] = freq_model.predict(frequency_dataset)
+
+# Show sample of observed vs predicted
+print("Sample of observed vs predicted claim counts:")
+frequency_dataset[['policy_id', 'claim_counts', 'predicted_claim_counts']].head()
+```
+
+#### Observed vs Predicted
+
+```{python}
+# List all rating variables explicitly (both categorical and numeric, no bands)
+obs_pred_vars = ['province', 'body_type', 'vehicle_make', 'vehicle_color', 'vehicle_transmission', 'driver_age', 'vehicle_age', 'horsepower']
+
+# Select a variable for comparison (independent from relativities section)
+selected_obs_pred_var = obs_pred_vars[5]  # Change index to select different variable
+print(f"Comparing observed vs predicted for: {selected_obs_pred_var}")
+
+# Calculate observed vs predicted rates for the selected variable
+comparison_df = calculate_observed_vs_predicted(
+    frequency_dataset, 
+    selected_obs_pred_var,
+    'claim_counts',
+    'predicted_claim_counts', 
+    'exposure'
+)
+
+# Display the comparison chart
+observed_vs_predicted_chart(comparison_df, selected_obs_pred_var, 'Exposure').show()
+```
+
+### Severity GLM
+
+#### Data Preparation
+
+```{python}
+# Prepare severity dataset (only policies with claims)
+severity_dataset = df[df['claim_counts'] > 0].copy()
+print(f"Severity dataset: {len(severity_dataset):,} policies")
+
+# Identify numeric variables for potential banding
+numeric_vars = rating_vars['numeric']
+categorical_vars = rating_vars['categorical']
+print(f"\nNumeric variables: {numeric_vars}")
+print(f"Categorical variables: {categorical_vars}")
+```
+
+#### Banding Numeric Variables
+
+```{python}
+# Band all numeric variables at once using claim counts as weights
+n_quantiles = 4  # Number of quantiles (4 = quartiles, 5 = quintiles, etc.)
+
+# Apply banding to severity dataset using claim counts as weights (not exposure)
+severity_dataset, sev_bands = band_numeric_variables(severity_dataset, numeric_vars, n_quantiles, weight_col='claim_counts')
+
+# Display available banded variables
+banded_vars = [col for col in severity_dataset.columns if col.endswith('_band')]
+print(f"Created {len(banded_vars)} banded variables: {', '.join(banded_vars)}")
+
+# Show sample of banded columns
+display_cols = ['policy_id'] + banded_vars
+severity_dataset[display_cols].head()
+
+# Example: Create custom bands for a numeric variable
+# Specify the variable and cutoff points (0 and inf are added automatically)
+# manual_band_var = 'driver_age'
+# manual_cutpoints = [25, 35, 45, 50, 65]  # Creates bands: 0-25, 25-35, 35-50, 50-65, 65-inf
+
+# Apply manual banding (updates or creates the _band column)
+# severity_dataset, manual_sev_bands = create_manual_bands(
+#     severity_dataset, 
+#     manual_band_var, 
+#     manual_cutpoints
+# )
+
+# The banded column is now updated in severity_dataset
+# You can re-run the GLM model with the new banding if needed
+```
+
+#### Model Building
+
+```{python}
+# Build the severity model formula
+# List all available risk variables explicitly (assuming previous chunks were run)
+risk_variables = ['province', 'body_type', 'vehicle_make', 'vehicle_color', 'vehicle_transmission', 'driver_age_band', 'vehicle_age_band', 'horsepower_band']
+
+# Select variables for the severity model
+selected_vars_sev = ['horsepower_band', 'driver_age_band']
+
+# Build GLM formula with highest-weight base levels
+sev_formula = build_glm_formula(
+    response_var='loss_amt',
+    risk_variables=selected_vars_sev,
+    data=severity_dataset,
+    offset_col='claim_counts',
+    reference_level='highest_weight'
+)
+
+# Fit the model
+sev_model = smf.glm(
+    formula=sev_formula,
+    data=severity_dataset,
+    family=sm.families.Gamma(link=sm.families.links.log()),
+    offset=np.log(severity_dataset['claim_counts'])
+).fit()
+
+print(sev_model.summary())
+```
+
+#### Variable Selection (LR Tests)
+
+```{python}
+# Test adding each available variable to the baseline model
+vars_to_test_sev = [v for v in risk_variables if v not in selected_vars_sev]
+
+if vars_to_test_sev:
+    print(f"Baseline model deviance: {sev_model.deviance:.2f}")
+    
+    # Use utility function to test all variables
+    sev_lr_results = compare_add_one_variable(
+        baseline_model=sev_model,
+        baseline_formula=sev_formula,
+        variables_to_test=vars_to_test_sev,
+        data=severity_dataset,
+        family=sm.families.Gamma(link=sm.families.links.log()),
+        offset=np.log(severity_dataset['claim_counts'])
+    )
+    
+    if not sev_lr_results.empty:
+        print(f"\nLikelihood Ratio Tests - Adding single variables to baseline model:")
+        print(sev_lr_results.to_string(index=False))
+else:
+    print("\nAll variables already in model")
+```
+
+#### Model Relativities Table
+
+```{python}
+# Extract relativities table and base levels using utility function
+sev_relativities_df, sev_base_levels = extract_relativities_table(sev_model, selected_vars_sev, severity_dataset)
+
+# For later use in charts
+severity_relativities = np.exp(sev_model.params)
+sev_ci_lower = np.exp(sev_model.conf_int()[0])
+sev_ci_upper = np.exp(sev_model.conf_int()[1])
+
+# Display the relativities table
+print("Severity Model Relativities (exp(β)):")
+print(sev_relativities_df.round(3).to_string())
+
+# Display base levels
+if sev_base_levels:
+    print("\nBase levels (Relativity = 1.0):")
+    for var, level in sev_base_levels.items():
+        print(f"  {var}: {level}")
+```
+
+#### Relativity Visualization
+
+```{python}
+# Select a variable to visualize relativities
+if selected_vars_sev:
+    # Try to select a variable that has parameters in the model
+    sev_relativity_var = selected_vars_sev[1] if len(selected_vars_sev) > 1 else selected_vars_sev[0]  # Change index to select different variable
+    
+    if sev_relativity_var:
+        print(f"Displaying severity relativities for: {sev_relativity_var}")
+        # Get base level for this variable if it exists  
+        sev_base_level_for_var = sev_base_levels.get(sev_relativity_var, None)
+        relativities_chart(severity_relativities, sev_ci_lower, sev_ci_upper, sev_relativity_var, sev_base_level_for_var).show()
+else:
+    print("No variables in model to display relativities")
+```
+
+#### Predictions
+
+```{python}
+# Calculate predictions from the fitted model
+severity_dataset['predicted_loss'] = sev_model.predict(severity_dataset)
+
+# Show sample of observed vs predicted
+print("Sample of observed vs predicted loss amounts:")
+severity_dataset[['policy_id', 'loss_amt', 'predicted_loss']].head()
+```
+
+#### Observed vs Predicted
+
+```{python}
+# List all rating variables explicitly (both categorical and numeric, no bands)
+obs_pred_vars = ['province', 'body_type', 'vehicle_make', 'vehicle_color', 'vehicle_transmission', 'driver_age', 'vehicle_age', 'horsepower']
+
+# Select a variable for comparison (independent from relativities section)
+selected_obs_pred_var = obs_pred_vars[5]  # Change index to select different variable
+print(f"Comparing observed vs predicted for: {selected_obs_pred_var}")
+
+# Calculate observed vs predicted rates for the selected variable
+sev_comparison_df = calculate_observed_vs_predicted(
+    severity_dataset, 
+    selected_obs_pred_var,
+    'loss_amt',
+    'predicted_loss', 
+    'claim_counts'
+)
+
+# Display the comparison chart
+observed_vs_predicted_chart(sev_comparison_df, selected_obs_pred_var, 'Claim Counts').show()
+```
+
+## Consolidation GLM
+
+### Variable Union and Band Consolidation
+
+```{python}
+# Consolidate variables and bands from both frequency and severity models
+df, all_selected_vars, consolidated_bands = consolidate_variables_and_bands(
+    df=df,
+    selected_vars_freq=selected_vars_freq,
+    selected_vars_sev=selected_vars_sev,
+    freq_bands=freq_bands,
+    sev_bands=sev_bands,
+    numeric_vars=numeric_vars
+)
+```
+
+### Model Predictions Preparation
+
+```{python}
+# Prepare frequency and severity predictions for consolidation GLM
+prepare_consolidation_predictions(df, freq_model, sev_model, numeric_vars)
+
+# Show sample of predictions
+sample_cols = ['policy_id', 'expected_frequency', 'expected_severity', 'predicted_pure_premium', 'exposure']
+df[sample_cols].head()
+```
+
+### Consolidated Premium Relativities
+
+```{python}
+# Build consolidation GLM formula with highest-weight base levels
+consolidation_formula = build_glm_formula(
+    response_var='predicted_pure_premium',
+    risk_variables=all_selected_vars,
+    data=df,
+    offset_col='exposure',
+    reference_level='highest_weight'
+)
+
+consolidation_model = smf.glm(
+    formula=consolidation_formula,
+    data=df,
+    family=sm.families.Poisson(),
+    offset=np.log(df['exposure'])
+).fit()
+
+# Convert GLM to rating structure JSON format
+rating_structure = glm_to_rating_structure(consolidation_model, all_selected_vars, df)
+
+# Display the rating structure
+print("Consolidation GLM Rating Structure:")
+print(json.dumps(rating_structure, indent=2))
+```
+
+### New Commercial Premium
+
+```{python}
+# Create inforce dataset (remove historical cancellations)
+df_inforce = df[df['in_force'] == True].copy()
+
+print(f"Dataset: {len(df):,} total policies, {len(df_inforce):,} inforce policies")
+
+# Score the inforce dataset using the new rating structure
+df_inforce['new_comm_premium'] = calculate_means_with_factors(df_inforce, rating_structure)
+
+# Calculate premium changes
+df_inforce['premium_delta'] = ((df_inforce['new_comm_premium'] / df_inforce['commercial_premium']) - 1.0) * 100
+
+# Calculate retention probabilities for impact analysis
+df_inforce['retention_prob'] = calculate_retention_probability(df_inforce)
+
+print(f"Mean premium change: {df_inforce['premium_delta'].mean():.1f}%")
+```
+
+### Impact Analysis
+
+#### Overall Retention Analysis
+
+```{python}
+# Overall retention statistics
+total_policies = len(df_inforce)
+total_retention_prob = df_inforce['retention_prob'].sum()
+expected_retention_rate = total_retention_prob / total_policies
+
+print(f"Expected Retention Rate: {expected_retention_rate:.1%}")
+print(f"Expected Retained Policies: {total_retention_prob:.0f} of {total_policies:,}")
+```
+
+#### Premium Delta Distribution
+
+```{python}
+# Create histogram using chart function
+fig = premium_delta_histogram(df_inforce)
+fig.show()
+```
+
+#### Retention Analysis by Variable
+
+```{python}
+# Get rating variables using helper function (following same pattern)
+rating_vars = get_rating_variables(df_inforce)
+
+# Select variable for analysis (following same pattern as univariate)
+analysis_variable = rating_vars['all'][5]  # Same selection as other sections
+print(f"Analyzing retention by: {analysis_variable}")
+```
+
+```{python}
+# Perform analysis using function from methods.py
+retention_by_var = retention_analysis_by_variable(df_inforce, analysis_variable)
+
+if retention_by_var is not None:
+    # Create visualization using chart function
+    fig = retention_analysis_chart(retention_by_var, analysis_variable)
+    fig.show()
+```
+
+### Expected Profitability Analysis
+
+```{python}
+# Get rating variables using helper function
+rating_vars = get_rating_variables(df_inforce)
+
+# Select variable for analysis (default to first categorical variable)
+selected_var = rating_vars['all'][5]  # Following same pattern as univariate
+print(f"Analyzing profitability by: {selected_var}")
+```
+
+```{python}
+# Aggregate data by selected variable (following univariate pattern)
+grouped = df_inforce.groupby(selected_var).agg({
+    'exposure': 'sum',
+    'commercial_premium': 'sum',
+    'new_comm_premium': 'sum',
+    'loss_amt': 'sum',
+    'claim_counts': 'sum',
+    'policy_id': 'count'
+}).reset_index()
+
+grouped.columns = [selected_var, 'exposure', 'total_premium_old', 'total_premium_new', 
+                   'loss_amt', 'claim_counts', 'policy_count']
+
+# Calculate derived metrics for both old and new premiums
+grouped['avg_premium_old'] = grouped['total_premium_old'] / grouped['policy_count']
+grouped['avg_premium_new'] = grouped['total_premium_new'] / grouped['policy_count']
+grouped['loss_ratio_old'] = (grouped['loss_amt'] / grouped['total_premium_old'] * 100).round(2)
+grouped['loss_ratio_new'] = (grouped['loss_amt'] / grouped['total_premium_new'] * 100).round(2)
+
+# Display summary table
+print(f"\nProfitability Summary for {selected_var}:")
+display_cols = [selected_var, 'policy_count', 'total_premium_old', 'total_premium_new', 
+                'avg_premium_old', 'avg_premium_new', 'loss_ratio_old', 'loss_ratio_new']
+grouped[display_cols].round(2)
+```
+
+```{python}
+# Create profitability comparison chart (old vs new loss ratios)
+fig = profitability_comparison_chart(grouped, selected_var)
+fig.show()
+```
+
+
+## Final rating structure
+
+-   Expected Profitability Analysis (basic aggregates if loss columns exist)
+-   Save solution JSON
+
+```{python}
+# Save current rating to solution if desired
+out_path = 'solution/new_rating_structure.json'
+os.makedirs(os.path.dirname(out_path), exist_ok=True)
+with open(out_path, 'w') as f:
+    json.dump(rating, f, indent=2)
+print(f"Solution saved to: {out_path}")
+```

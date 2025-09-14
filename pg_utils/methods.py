@@ -1,0 +1,429 @@
+from typing import Dict, Any, Tuple, List
+import json
+import math
+import pandas as pd
+
+
+def parse_json(path: str) -> Dict[str, Any]:
+    with open(path, 'r') as f:
+        return json.load(f)
+
+
+def _parse_band_key(key: str) -> Tuple[float, float]:
+    s = str(key).strip()
+    if '-' in s:
+        if s.lower().startswith('-inf-'):
+            # Handle -inf-y case
+            hi = s[5:].strip()  # Remove '-inf-' prefix
+            min_val = 0.0
+            max_val = float('inf') if hi.lower() == 'inf' else float(hi)
+        else:
+            lo, hi = s.split('-', 1)
+            lo = lo.strip()
+            hi = hi.strip()
+            min_val = 0.0 if lo.lower() == 'inf' else float(lo)  # This case shouldn't happen but safety
+            max_val = float('inf') if hi.lower() == 'inf' else float(hi)
+        return (min_val, max_val)
+    v = float(s)
+    return (v, v)
+
+
+def get_band_factor(value, var_name: str, factor_table: Dict) -> float:
+    if isinstance(value, str):
+        try:
+            return float(factor_table.get(value, 1.0))
+        except Exception:
+            return 1.0
+    try:
+        x = float(value)
+    except Exception:
+        return 1.0
+    base_factor = None
+    for key, val in factor_table.items():
+        try:
+            lo, hi = _parse_band_key(key)
+            if float(val) == 1.0 and base_factor is None:
+                base_factor = 1.0
+            if x >= float(lo) and x <= float(hi):
+                return float(val)
+        except Exception:
+            continue
+    return base_factor if base_factor is not None else 1.0
+
+
+def calculate_means_with_factors(df: pd.DataFrame, factor_tables: Dict, base_value_key: str = 'value') -> pd.Series:
+    """
+    Calculate means using factor tables with relativities format.
+    """
+    # Use relativities format directly
+    relativities = factor_tables['relativities']
+    variables = [c for c in df.columns if c in relativities]
+    base_value = float(factor_tables.get('base_values', {}).get(base_value_key, 1.0))
+    
+    def row_mean(row) -> float:
+        product = 1.0
+        for var in variables:
+            product *= get_band_factor(row[var], var, relativities[var])
+        return base_value * product
+
+    mean_series = df.apply(row_mean, axis=1)
+    mean_series.name = 'mean_value'
+    return mean_series
+
+
+def logit(x):
+    """Logistic function: 1 / (1 + exp(-x))"""
+    import numpy as np
+    return 1.0 / (1.0 + np.exp(-x))
+
+
+def calculate_retention_probability(df: pd.DataFrame, retention_model_path: str = 'files/retention.json') -> pd.Series:
+    """
+    Calculate retention probability based on premium delta and driver age.
+    
+    Args:
+        df: DataFrame with 'new_comm_premium', 'commercial_premium', and optionally 'driver_age'
+        retention_model_path: Path to retention model JSON file
+    
+    Returns:
+        Series with retention probabilities
+    """
+    import numpy as np
+    import json
+    import os
+    
+    # Load retention model
+    if not os.path.exists(retention_model_path):
+        raise FileNotFoundError(f"Retention model file not found: {retention_model_path}")
+    
+    with open(retention_model_path, 'r') as f:
+        retention_model = json.load(f)
+    
+    # Extract model parameters
+    model = retention_model.get('model', {})
+    if model.get('link') != 'logit':
+        raise ValueError("Only 'logit' link is supported")
+    
+    intercept = float(model.get('intercept', 0.0))
+    coeffs = model.get('coeffs', {})
+    beta_delta = float(coeffs.get('delta_premium_centered', 0.0))
+    transform = model.get('transform', {})
+    delta_center = float(transform.get('delta_center', 1.0))
+    age_bands = model.get('age_bands', {}).get('driver_age', {})
+    
+    # Calculate premium delta ratio
+    delta_ratio = (df['new_comm_premium'] / df['commercial_premium']).values
+    
+    # Center the delta around delta_center
+    x_centered = delta_ratio - delta_center
+    
+    # Linear predictor: intercept + beta * x_centered
+    eta = intercept + beta_delta * x_centered
+    
+    # Add age adjustments if driver_age column exists
+    if 'driver_age' in df.columns and age_bands:
+        ages = df['driver_age'].values
+        age_adj = np.zeros_like(eta)
+        
+        # Map ages to bands and apply adjustments
+        for i, age in enumerate(ages):
+            if pd.isna(age):
+                continue
+            
+            # Find appropriate age band
+            for band_key, adjustment in age_bands.items():
+                try:
+                    if '-' in band_key:
+                        lo, hi = band_key.split('-', 1)
+                        lo_val = float(lo) if lo.lower() != 'inf' else -np.inf
+                        hi_val = float(hi) if hi.lower() != 'inf' else np.inf
+                    else:
+                        lo_val = hi_val = float(band_key)
+                    
+                    if lo_val <= age <= hi_val:
+                        age_adj[i] = float(adjustment)
+                        break
+                except (ValueError, TypeError):
+                    continue
+        
+        eta = eta + age_adj
+    
+    # Apply logistic function to get probabilities
+    retention_prob = logit(eta)
+    
+    return pd.Series(retention_prob, index=df.index, name='retention_prob')
+
+
+def retention_analysis_by_variable(df: pd.DataFrame, variable: str, top_n: int = 10) -> pd.DataFrame:
+    """
+    Analyze retention rates and premium deltas by a categorical variable.
+    
+    Args:
+        df: DataFrame with retention_prob, premium_delta, and the variable
+        variable: Column name to group by
+        top_n: Number of top levels to show (by policy count)
+    
+    Returns:
+        DataFrame with grouped results
+    """
+    if variable not in df.columns:
+        print(f"Variable '{variable}' not found in data")
+        return None
+    
+    # Group by variable and calculate metrics
+    grouped = df.groupby(variable).agg({
+        'retention_prob': ['sum', 'count'],
+        'premium_delta': 'mean',
+        'new_comm_premium': 'mean',
+        'commercial_premium': 'mean'
+    }).round(4)
+    
+    # Flatten column names
+    grouped.columns = ['total_retention_prob', 'policy_count', 'avg_premium_delta', 
+                      'avg_new_premium', 'avg_old_premium']
+    
+    # Calculate retention rate and delta ratio
+    grouped['retention_rate'] = grouped['total_retention_prob'] / grouped['policy_count']
+    grouped['avg_delta_ratio'] = grouped['avg_new_premium'] / grouped['avg_old_premium']
+    
+    # Sort by policy count and take top N
+    grouped = grouped.sort_values('policy_count', ascending=False).head(top_n)
+    
+    return grouped.reset_index()
+
+
+def aggregate_by_group(df: pd.DataFrame, group_var: str, agg_cols: List[str]) -> pd.DataFrame:
+    """Aggregate specified columns by grouping variable, summing values."""
+    available_cols = {col: 'sum' for col in agg_cols if col in df.columns}
+    if not available_cols:
+        raise ValueError(f"None of the aggregation columns {agg_cols} found in DataFrame")
+    
+    grouped = df.groupby(group_var).agg(available_cols).reset_index()
+    return grouped
+
+
+def calculate_loss_ratio(grouped_df: pd.DataFrame, premium_col: str = 'commercial_premium', loss_col: str = 'loss_amt') -> pd.DataFrame:
+    """Calculate loss ratio percentage from aggregated premium and loss columns."""
+    result = grouped_df.copy()
+    if premium_col in result.columns and loss_col in result.columns:
+        result['lr_pct'] = (result[loss_col] / result[premium_col]).replace([float('inf')], 0.0) * 100.0
+        result['lr_pct'] = result['lr_pct'].round(2)
+    else:
+        result['lr_pct'] = 0.0
+    return result
+
+
+def get_rating_variables(df: pd.DataFrame) -> Dict[str, List[str]]:
+    """
+    Identify rating variables from the dataframe, excluding operational columns.
+    Returns a dictionary with categorical, numeric, and all rating variables.
+    """
+    # Get categorical and numeric columns
+    categorical_vars = df.select_dtypes(include=['object']).columns.tolist()
+    numeric_vars = df.select_dtypes(include=['int64', 'float64']).columns.tolist()
+    
+    # Define columns to exclude (operational/result columns)
+    exclude_numeric = ['exposure', 'claim_counts', 'loss_amt', 'player_id', 'commercial_premium']
+    exclude_categorical = ['policy_id', 'effective_date', 'expiration_date', 'cancellation_date']
+    
+    # Filter out non-rating variables
+    rating_numeric = [v for v in numeric_vars if v not in exclude_numeric]
+    rating_categorical = [v for v in categorical_vars if v not in exclude_categorical]
+    
+    # Combine all rating variables
+    all_rating = rating_categorical + rating_numeric
+    
+    return {
+        'categorical': rating_categorical,
+        'numeric': rating_numeric,
+        'all': all_rating
+    }
+
+
+def consolidate_variables_and_bands(df: pd.DataFrame, selected_vars_freq: List[str], selected_vars_sev: List[str], 
+                                   freq_bands: Dict, sev_bands: Dict, numeric_vars: List[str]) -> Tuple[pd.DataFrame, List[str], Dict]:
+    """
+    Consolidate variables and bands from frequency and severity models.
+    
+    Parameters:
+        df: Full dataset to apply consolidated banding
+        selected_vars_freq: Variables used in frequency model
+        selected_vars_sev: Variables used in severity model
+        freq_bands: Band dictionaries from frequency model
+        sev_bands: Band dictionaries from severity model
+        numeric_vars: List of numeric variables that were banded
+    
+    Returns:
+        Tuple of (updated DataFrame with consolidated bands, union of variables, consolidated bands dict)
+    """
+    from .glm_utils import create_manual_bands
+    
+    # Get union of variables from both models
+    all_selected_vars = list(set(selected_vars_freq + selected_vars_sev))
+    print(f"Variables used in frequency model: {selected_vars_freq}")
+    print(f"Variables used in severity model: {selected_vars_sev}")
+    print(f"Union of variables for consolidation: {all_selected_vars}")
+
+    # Get the band dictionaries from both models
+    print(f"\nConsolidating bands for variables: {[var.replace('_band', '') for var in all_selected_vars]}")
+
+    # For each numeric variable, consolidate the bands
+    consolidated_bands = {}
+    df_consolidated = df.copy()
+    
+    for var in numeric_vars:
+        var_band = f"{var}_band"
+        if var_band in all_selected_vars:
+            # Get cutoff points from both frequency and severity bands
+            freq_cutoffs = []
+            sev_cutoffs = []
+            
+            if var in freq_bands:
+                for band_label, (min_val, max_val) in freq_bands[var].items():
+                    if max_val != float('inf') and max_val > 0:
+                        freq_cutoffs.append(max_val)
+            
+            if var in sev_bands:
+                for band_label, (min_val, max_val) in sev_bands[var].items():
+                    if max_val != float('inf') and max_val > 0:
+                        sev_cutoffs.append(max_val)
+            
+            # Union of all cutoff points
+            all_cutoffs = sorted(list(set(freq_cutoffs + sev_cutoffs)))
+            print(f"\n{var}:")
+            print(f"  Frequency cutoffs: {freq_cutoffs}")
+            print(f"  Severity cutoffs: {sev_cutoffs}")
+            print(f"  Consolidated cutoffs: {all_cutoffs}")
+            
+            # Create consolidated bands using manual banding
+            if all_cutoffs:
+                df_consolidated, consolidated_bands[var] = create_manual_bands(df_consolidated, var, all_cutoffs)
+                print(f"  Created consolidated {var}_band with {len(consolidated_bands[var])} bands")
+
+    print(f"\nConsolidated banding completed for {len(consolidated_bands)} variables")
+    
+    return df_consolidated, all_selected_vars, consolidated_bands
+
+
+def prepare_consolidation_predictions(df: pd.DataFrame, freq_model, sev_model, numeric_vars: List[str]) -> None:
+    """
+    Prepare frequency and severity predictions for consolidation GLM.
+    Adds prediction columns directly to the input DataFrame.
+    
+    Parameters:
+        df: Full dataset (modified in-place)
+        freq_model: Fitted frequency GLM model
+        sev_model: Fitted severity GLM model  
+        numeric_vars: List of numeric variables for banding
+    """
+    from .glm_utils import band_numeric_variables
+    
+    # Apply frequency model predictions (using frequency banding)
+    df_freq_temp = df.copy()
+    df_freq_temp, _ = band_numeric_variables(df_freq_temp, numeric_vars, 4, weight_col='exposure')
+    df['expected_frequency'] = freq_model.predict(df_freq_temp)
+    
+    # Apply severity model predictions (using severity banding)
+    df_sev_temp = df.copy()
+    df_sev_temp, _ = band_numeric_variables(df_sev_temp, numeric_vars, 4, weight_col='claim_counts')
+    df['expected_severity'] = sev_model.predict(df_sev_temp)
+    
+    # Combined pure premium (frequency × severity)
+    df['predicted_pure_premium'] = df['expected_frequency'] * df['expected_severity']
+    
+    print(f"Model predictions completed - Mean pure premium: ${df['predicted_pure_premium'].mean():.2f}")
+
+
+def glm_to_rating_structure(model, selected_vars: List[str], data: pd.DataFrame) -> Dict[str, Any]:
+    """
+    Convert GLM model relativities to rating structure JSON format.
+    
+    Parameters:
+        model: Fitted GLM model
+        selected_vars: List of variables in the model
+        data: DataFrame containing the data (to find all levels)
+    
+    Returns:
+        Dictionary in rating structure JSON format
+    """
+    import json
+    import numpy as np
+    
+    # Extract relativities and base premium
+    relativities = np.exp(model.params)
+    base_premium = np.exp(model.params['Intercept'])
+    
+    # Create rating structure dictionary
+    rating_structure = {
+        "base_values": {
+            "value": round(base_premium, 2)
+        },
+        "relativities": {},
+        "adjustment_info": {
+            "family": "Poisson",
+            "link": "log",
+            "base_levels": {},
+            "variables_used": selected_vars.copy(),
+            "aic": round(model.aic, 2)
+        }
+    }
+    
+    # Extract relativities for each variable
+    for var in selected_vars:
+        # Fixed regex: match parameters that start with C(var, 
+        var_params = {param: rel for param, rel in relativities.items() 
+                      if param.startswith(f'C({var},') and param != 'Intercept'}
+        
+        if var_params:
+            # Get all levels for this variable
+            all_levels = sorted(data[var].unique().astype(str))
+            var_relativities = {}
+            
+            # Find base level (not in parameters)
+            param_levels = [param.split('[T.')[-1].replace(']', '') for param in var_params.keys()]
+            base_level_candidates = [level for level in all_levels if str(level) not in param_levels]
+            if base_level_candidates:
+                base_level = base_level_candidates[0]
+                
+                # Set base level to 1.0
+                var_relativities[str(base_level)] = 1.0
+                rating_structure["adjustment_info"]["base_levels"][var] = str(base_level)
+                
+                # Add other levels with their relativities
+                for param, relativity in var_params.items():
+                    level = param.split('[T.')[-1].replace(']', '')
+                    var_relativities[level] = round(relativity, 4)
+                
+                rating_structure["relativities"][var] = var_relativities
+    
+    return rating_structure
+
+
+
+
+def validate_rating_structure(obj: Dict[str, Any]) -> Dict[str, Any]:
+    errors = []
+    if not isinstance(obj, dict):
+        return {"ok": False, "errors": ["Rating structure must be a JSON object."]}
+    bv = obj.get('base_values', {})
+    if not isinstance(bv, dict) or 'value' not in bv:
+        errors.append("Missing base_values.value")
+    else:
+        try:
+            float(bv.get('value'))
+        except Exception:
+            errors.append("base_values.value must be numeric")
+    rel = obj.get('relativities', {})
+    if not isinstance(rel, dict):
+        errors.append("relativities must be an object")
+    else:
+        for var, table in rel.items():
+            if not isinstance(table, dict):
+                errors.append(f"relativities.{var} must be an object")
+                continue
+            for k, v in table.items():
+                try:
+                    float(v)
+                except Exception:
+                    errors.append(f"relativities.{var}['{k}'] must be numeric")
+    return {"ok": len(errors) == 0, "errors": errors}
