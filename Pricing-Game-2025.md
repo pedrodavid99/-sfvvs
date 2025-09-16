@@ -17,26 +17,25 @@ Game structure:
 
 | Player | Policies | Premium | Losses | LR | Avg Comm Prem/Policy | Loss/Exposure |
 |--------|----------:|--------:|-------:|----:|---------------------:|--------------:|
-| 1 | 28,614 | $15,023,136 | $15,599,443 | 103.8% | $525.03 | $573.70 |
-| 2 | 25,255 | $13,326,860 | $14,148,591 | 106.2% | $527.69 | $591.06 |
-| 3 | 25,816 | $14,148,106 | $14,892,154 | 105.3% | $548.04 | $607.13 |
-| 4 | 20,315 | $10,624,157 | $11,570,691 | 108.9% | $522.97 | $600.33 |
-
+| 1 | 34,337 | $17,511,096 | $18,264,118 | 104.3% | $509.98 | $560.58 |
+| 2 | 30,306 | $15,508,174 | $16,444,553 | 106.0% | $511.72 | $571.48 |
+| 3 | 30,980 | $15,420,153 | $16,658,489 | 108.0% | $497.75 | $566.72 |
+| 4 | 33,409 | $18,791,244 | $19,326,902 | 102.9% | $562.46 | $609.17 |
+| 5 | 20,968 | $10,979,059 | $11,820,886 | 107.7% | $523.61 | $594.03 |
 
 ## Competition Scoring
 
 Final Performance:
 - Profitability Ranking: 3/2/1/0 points
-- Team with lowest RMSE: 2 points
 
 Improvement Achievement Score:
 - LR Improvement: +1/-1 points per 1% Loss Ratio decrease/increase
-- Market Share Improvement: +1/-1 point per 1% market share growth/shrink
+- Market Share Improvement: +1/-1 point per 1% market share growth/shrink, with a low cap of -5 points 
 
 ## Goals
 
 - Focus on making your own portfolio profitable
-- Do not lose significant amount of business, i.e., avoid retention levels below 70%
+- Do not lose significant amount of business, i.e., avoid retention levels below 60%
 - Consider your initial position in the market before launching your strategy
 
 ## Data Description
