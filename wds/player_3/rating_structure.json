@@ -1,0 +1,33 @@
+{
+  "base_values": {
+    "value": 227.18
+  },
+  "relativities": {
+    "province": {
+      "RI": 1.0,
+      "AS": 1.3598,
+      "BA": 0.9206,
+      "HA": 1.1397,
+      "HS": 1.0266,
+      "JF": 0.9951,
+      "JZ": 1.1896,
+      "MD": 1.0805,
+      "MK": 1.3419,
+      "NJ": 1.2962,
+      "QS": 1.4094,
+      "SH": 1.1632
+    },
+    "vehicle_transmission": {
+      "automatic": 1.0,
+      "manual": 0.9424
+    },
+    "body_type": {
+      "sedan": 1.0,
+      "4x4": 2.926,
+      "heavycomm": 2.3359,
+      "lightcomm": 2.1518,
+      "pickup": 1.9429
+    }
+  },
+  "base_group": "body_type: sedan, province: RI, vehicle_transmission: automatic"
+}

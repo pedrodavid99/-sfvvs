@@ -1,0 +1,39 @@
+{
+  "base_values": {
+    "value": 245.08
+  },
+  "relativities": {
+    "body_type": {
+      "sedan": 1.0,
+      "4x4": 2.2923,
+      "heavycomm": 1.8118,
+      "lightcomm": 1.6949,
+      "pickup": 1.3784
+    },
+    "province": {
+      "RI": 1.0,
+      "AS": 1.3278,
+      "BA": 0.7321,
+      "HA": 1.6592,
+      "HS": 1.3633,
+      "JF": 1.2348,
+      "JZ": 1.0995,
+      "MD": 1.4199,
+      "MK": 1.4716,
+      "NJ": 1.4564,
+      "QS": 1.5992,
+      "SH": 1.3481
+    },
+    "vehicle_make": {
+      "other": 1.0,
+      "Chevrolet": 1.2678,
+      "Ford": 0.9009,
+      "Hyundai": 0.6813,
+      "Isuzu": 1.5508,
+      "KIA": 1.1901,
+      "Mercedes": 1.8281,
+      "Toyota": 0.7959
+    }
+  },
+  "base_group": "body_type: sedan, province: RI, vehicle_make: other"
+}

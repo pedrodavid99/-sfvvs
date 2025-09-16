@@ -1,0 +1,36 @@
+{
+  "base_values": {
+    "value": 393.24
+  },
+  "relativities": {
+    "province": {
+      "RI": 1.0,
+      "AS": 2.2164,
+      "BA": 0.7195,
+      "HA": 1.6399,
+      "HS": 1.4157,
+      "JF": 1.3043,
+      "JZ": 1.3904,
+      "MD": 1.5078,
+      "MK": 1.6453,
+      "NJ": 1.2903,
+      "QS": 1.9367,
+      "SH": 1.3311
+    },
+    "vehicle_transmission": {
+      "automatic": 1.0,
+      "manual": 1.0581
+    },
+    "vehicle_make": {
+      "other": 1.0,
+      "Chevrolet": 1.0516,
+      "Ford": 0.9073,
+      "Hyundai": 0.7495,
+      "Isuzu": 1.5562,
+      "KIA": 1.0017,
+      "Mercedes": 2.2674,
+      "Toyota": 0.6001
+    }
+  },
+  "base_group": "province: RI, vehicle_make: other, vehicle_transmission: automatic"
+}

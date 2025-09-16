@@ -1,0 +1,34 @@
+{
+  "base_values": {
+    "value": 193.84
+  },
+  "relativities": {
+    "vehicle_make": {
+      "other": 1.0,
+      "Chevrolet": 1.1415,
+      "Ford": 1.0196,
+      "Hyundai": 0.8697,
+      "Isuzu": 1.6532,
+      "KIA": 1.4094,
+      "Mercedes": 1.9171,
+      "Toyota": 0.9761
+    },
+    "body_type": {
+      "sedan": 1.0,
+      "4x4": 2.7298,
+      "heavycomm": 2.186,
+      "lightcomm": 2.0606,
+      "pickup": 1.6871
+    },
+    "vehicle_color": {
+      "white": 1.0,
+      "black": 1.1923,
+      "blue": 1.5771,
+      "grey": 1.3969,
+      "other": 1.3728,
+      "red": 1.9096,
+      "silver": 1.0781
+    }
+  },
+  "base_group": "body_type: sedan, vehicle_color: white, vehicle_make: other"
+}

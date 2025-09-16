@@ -1,0 +1,41 @@
+{
+  "players": {
+    "player_1": {
+      "policies": 34337
+    },
+    "player_2": {
+      "policies": 30306
+    },
+    "player_3": {
+      "policies": 30980
+    },
+    "player_4": {
+      "policies": 33409
+    },
+    "player_5": {
+      "policies": 20968
+    }
+  },
+  "columns": [
+    "policy_id",
+    "effective_date",
+    "expiration_date",
+    "cancellation_date",
+    "in_force",
+    "exposure",
+    "driver_age",
+    "vehicle_age",
+    "province",
+    "vehicle_make",
+    "body_type",
+    "horsepower",
+    "vehicle_color",
+    "vehicle_transmission",
+    "claim_counts",
+    "loss_amt",
+    "pure_premium",
+    "pure_premium_rel",
+    "player_id",
+    "commercial_premium"
+  ]
+}
