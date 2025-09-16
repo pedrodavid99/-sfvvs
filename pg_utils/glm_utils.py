@@ -207,7 +207,7 @@ def calculate_observed_vs_predicted(data: pd.DataFrame, group_var: str,
     Returns:
         DataFrame with observed rate, predicted rate, and offset sum by group
     """
-    grouped = data.groupby(group_var).agg({
+    grouped = data.groupby(group_var, observed=True).agg({
         observed_col: 'sum',
         predicted_col: 'sum',
         offset_col: 'sum'
@@ -394,7 +394,7 @@ def get_base_level_by_weight(data: pd.DataFrame, variable: str, weight_col: str 
         return None
     
     # Group by variable and sum the weight
-    weight_by_level = data.groupby(variable)[weight_col].sum().sort_values(ascending=False)
+    weight_by_level = data.groupby(variable, observed=True)[weight_col].sum().sort_values(ascending=False)
     base_level = str(weight_by_level.index[0])
     
     print(f"Base level for {variable}: {base_level} (weight: {weight_by_level.iloc[0]:,.0f})")
@@ -464,3 +464,41 @@ def build_glm_formula(response_var: str,
     print(f"GLM formula: {formula}")
     
     return formula
+
+
+def apply_bands_from_other_dataset(target_data: pd.DataFrame, source_bands: Dict[str, Dict[str, Tuple[float, float]]], suffix: str = '_sev') -> pd.DataFrame:
+    """
+    Apply bands from another dataset to the target dataset.
+    This is useful when you want to use severity bands on frequency dataset for prediction.
+    
+    Parameters:
+        target_data: DataFrame to add bands to (e.g., frequency_dataset)
+        source_bands: Band definitions from another dataset (e.g., sev_bands)
+        suffix: Suffix to add to band column names (e.g., '_sev' creates 'driver_age_sev_band')
+    
+    Returns:
+        DataFrame with new band columns added
+    """
+    result_data = target_data.copy()
+    
+    print(f"🔄 Transferring bands to target dataset with suffix '{suffix}':")
+    
+    for variable, bands in source_bands.items():
+        if variable in result_data.columns:
+            # Create new band column name with suffix
+            band_col_name = f'{variable}{suffix}_band'
+            
+            # Apply the bands to the target dataset
+            result_data[band_col_name] = apply_bands(result_data[variable], bands)
+            
+            print(f"  ✅ Created {band_col_name} from {variable}")
+            
+            # Show sample distribution
+            print(f"     Sample distribution:")
+            for band_label, count in result_data[band_col_name].value_counts().head(3).items():
+                pct = count / len(result_data) * 100
+                print(f"       {band_label}: {count:,} ({pct:.1f}%)")
+        else:
+            print(f"  ⚠️  Variable {variable} not found in target dataset, skipping")
+    
+    return result_data
