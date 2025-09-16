@@ -2,17 +2,18 @@
 
 ## Context
 
-In this edition of the Pricing Game, you take on the role of leading the Actuarial Department of an insurance company. Together, all players make up 100% of the motor TPL insurance market, and each participant is randomly assigned a portfolio of business.
+In this edition of the Pricing Game, you are the actuary of an insurance company competing in a motor Third-Party Liability insurance market.
+- All participating teams make up 100% of the market share, and each is randomly assigned a portfolio of customers.
+- The market overall is unprofitable, with a loss ratio above 100%.
+- Existing policyholders first receive a renewal premium offer from their current insurer. If they decline, they get quotes from every company.
 
-The market as a whole is currently unprofitable, with a loss ratio above 100%. Every customer shopping for insurance receives quotes from all players in the market through a single digital channel. Existing policyholders are offered a renewal quote from their current insurer first. If they choose not to renew, they then have access to quotes from competing companies.
+Game structure:
 
-The game is divided into two stages:
-	1.	Renewal Pricing – Optimize renewal prices to improve the profitability of your existing portfolio without losing much premium volume.
-	2.	Market Competition – Take your rating structure to the open market, where you must compete to attract and retain profitable business.
+1. Technical Pricing - Derive a technical rating structure based on GLMs to improve profitability.
+2. Renewal Pricing – Refine the technical rating structure based on renewal premium increases to retain insureds.
+3. New Business – Quote insureds that leave other companies to gain market share while mantaining profitable business.
 
-Below, you can review both the current market status and your company’s position within it.
-
-[PASTE HERE MARKET REPORT]
+## Market Report
 
 | Player | Policies | Premium | Losses | LR | Avg Comm Prem/Policy | Loss/Exposure |
 |--------|----------:|--------:|-------:|----:|---------------------:|--------------:|
@@ -22,94 +23,94 @@ Below, you can review both the current market status and your company’s positi
 | 4 | 20,315 | $10,624,157 | $11,570,691 | 108.9% | $522.97 | $600.33 |
 
 
-## Game Objectives
+## Competition Scoring
 
-*[To be filled with official game rules]*
+Final Performance:
+- Profitability Ranking: 3/2/1/0 points
+- Team with lowest RMSE: 2 points
 
-### Primary Goals
-- Improve portfolio profitability
-- Mantain retention rate as high as possible
-- Improve/Mantain the insurer's market share
+Improvement Achievement Score:
+- LR Improvement: +1/-1 points per 1% Loss Ratio decrease/increase
+- Market Share Improvement: +1/-1 point per 1% market share growth/shrink
 
-### Key Metrics
-- Loss Ratio - Existing Portfolio
-- Portfolio Premium Volume
-- Customer Retention Rate
-- New Business Conversion Rate
-- New Business Loss Ratio
+## Goals
 
-## Competition Format
-
-*[Details about rounds, submissions, and timeline to be added]*
+- Focus on making your own portfolio profitable
+- Do not lose significant amount of business, i.e., avoid retention levels below 70%
+- Consider your initial position in the market before launching your strategy
 
 ## Data Description
 
-### Loss Data (`loss_data.csv`)
-*[Description of fields, data quality, and usage notes to be added]*
+Each team receives a `loss_data.csv` file containing their assigned portfolio of motor TPL policies and a `rating_structure.json` that represents its current rating structure that was applied for existing customers.
+
+### Data (`loss_data.csv`)
+
+#### Policy Information
+- **policy_id**: Unique identifier for each policy
+- **effective_date** / **expiration_date**: Policy period dates
+- **cancellation_date**: Date of early cancellation (if applicable)
+- **in_force**: Boolean flag indicating active policies (excludes historical cancellations)
+- **exposure**: Policy exposure (typically fractional based on policy duration)
+- **player_id**: Team assignment identifier
+- **commercial_premium**: Current premium charged to the customer
+
+#### Loss Information
+- **claim_counts**: Number of claims per policy
+- **loss_amt**: Total loss amount per policy
+
+#### Risk Variables
+
+**Ordinal Variables** (continuous ranges):
+- **driver_age**: Driver age (18-100 years)
+- **vehicle_age**: Vehicle age (0-30 years) 
+- **horsepower**: Engine horsepower (40-300 HP)
+
+**Nominal Variables** (categorical levels):
+- **province**: Geographic region (13 provinces: RI, NJ, SH, MK, AS, JZ, BA, MD, QS, HA, HS, JF, TB)
+- **vehicle_make**: Vehicle manufacturer (Toyota, Chevrolet, Ford, Hyundai, Isuzu, KIA, Mercedes, other)
+- **body_type**: Vehicle type (sedan, heavycomm, lightcomm, pickup, 4x4)
+- **vehicle_color**: Vehicle color (white, black, blue, silver, grey, red, other)
+- **vehicle_transmission**: Transmission type (manual, automatic)
 
 ### Rating Structure (`rating_structure.json`)
-*[JSON schema specification and requirements to be added]*
 
-## Scoring Methodology
+#### Structure Format
+```json
+{
+  "base_values": {
+    "value": 525.03
+  },
+  "relativities": {
+    "driver_age": {
+      "18-25": 1.2500,
+      "26-35": 1.0000,
+      "36-50": 0.9500,
+      "51-inf": 0.8500
+    },
+    "province": {
+      "RI": 1.0000,
+      "NJ": 1.1200,
+      "SH": 0.9800
+    }
+  },
+  "base_group": "driver_age: 26-35, province: RI, ..."
+}
+```
 
-*[Detailed scoring algorithm and evaluation criteria to be added]*
+#### Premium Calculation Examples
 
-### Evaluation Components
-1. **Profitability Score**: Based on achieved loss ratio vs. target
-2. **Volume Score**: Premium volume relative to market
-3. **Retention Score**: Customer retention under new rates
-4. **Stability Score**: Consistency and reasonableness of rating factors
+**Example 1: Base Group**
+- Driver age: 28 years (26-35 group) → Relativity: 1.0000
+- Province: RI → Relativity: 1.0000
+- **Premium Calculation**: $525.03 × 1.0000 × 1.0000 = **$525.03**
 
-## Rules and Constraints
+**Example 2: High-Risk Profile**
+- Driver age: 22 years (18-25 group) → Relativity: 1.2500  
+- Province: NJ → Relativity: 1.1200
+- **Premium Calculation**: $525.03 × 1.2500 × 1.1200 = **$735.04**
 
-*[Official competition rules to be added]*
+## Submission Guidelines
 
-### Submission Guidelines
-- One rating structure per submission
-- JSON must validate against official schema
-
-## Strategic Considerations
-
-### Market Dynamics
-*[Information about competitive environment and market simulation to be added]*
-
-### Retention Modeling
-*[Details about how customer retention is modeled based on rate changes to be added]*
-
-### Risk Segmentation
-*[Guidance on identifying and pricing risk segments to be added]*
-
-## Tips for Success
-
-1. **Data Analysis First**: Thoroughly understand loss patterns before optimizing
-2. **Iterative Refinement**: Start simple and add complexity gradually
-3. **Cross-Validation**: Test your structure on different data splits
-4. **Monitor Extremes**: Check performance on both best and worst risks
-5. **Document Assumptions**: Keep track of your rating philosophy
-
-## Technical Requirements
-
-- Solutions must be reproducible
-- All code must run in the provided environment
-- Rating structures must be self-contained JSON files
-- No external data sources allowed
-
-## FAQ
-
-*[Frequently asked questions to be added]*
-
-## Support and Resources
-
-- Technical Support: [Contact information TBD]
-- Documentation: See repository README
-- Sample Data: Available in `files/` directory after setup
-
-## Important Dates
-
-- Competition Launch: [TBD]
-- Submission Deadline: [TBD]
-- Results Announcement: [TBD]
+- Each team is required to submit a single rating structure file (`new_rating_structure.json`). This file will be used to price both renewal and new policies.
 
 ---
-
-*This document will be updated with official rules and details as they become available.*

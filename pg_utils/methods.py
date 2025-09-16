@@ -192,6 +192,117 @@ def retention_analysis_by_variable(df: pd.DataFrame, variable: str, top_n: int =
     return grouped.reset_index()
 
 
+def prepare_profitability_data(df: pd.DataFrame, variable: str) -> pd.DataFrame:
+    """
+    Prepare profitability analysis data for a given variable (following univariate pattern).
+    
+    Args:
+        df: DataFrame with inforce policies
+        variable: Variable to group by
+    
+    Returns:
+        DataFrame with aggregated profitability metrics
+    """
+    # Aggregate data by selected variable (following univariate pattern)
+    grouped = df.groupby(variable).agg({
+        'exposure': 'sum',
+        'commercial_premium': 'sum',
+        'new_comm_premium': 'sum',
+        'loss_amt': 'sum',
+        'claim_counts': 'sum',
+        'policy_id': 'count'
+    }).reset_index()
+    
+    grouped.columns = [variable, 'exposure', 'total_premium_old', 'total_premium_new', 
+                       'loss_amt', 'claim_counts', 'policy_count']
+    
+    # Calculate derived metrics for both old and new premiums
+    grouped['avg_premium_old'] = grouped['total_premium_old'] / grouped['policy_count']
+    grouped['avg_premium_new'] = grouped['total_premium_new'] / grouped['policy_count']
+    grouped['loss_ratio_old'] = (grouped['loss_amt'] / grouped['total_premium_old'] * 100).round(2)
+    grouped['loss_ratio_new'] = (grouped['loss_amt'] / grouped['total_premium_new'] * 100).round(2)
+    
+    return grouped
+
+
+def calculate_metrics(df: pd.DataFrame, variable: str) -> pd.DataFrame:
+    """
+    Calculate univariate analysis metrics for a given variable.
+    
+    Args:
+        df: DataFrame with policy data
+        variable: Variable to group by
+    
+    Returns:
+        DataFrame with aggregated metrics
+    """
+    # Aggregate data by selected variable
+    grouped = df.groupby(variable).agg({
+        'exposure': 'sum',
+        'commercial_premium': 'sum',
+        'loss_amt': 'sum',
+        'claim_counts': 'sum',
+        'policy_id': 'count'  # Count of policies
+    }).reset_index()
+    
+    grouped.columns = [variable, 'exposure', 'commercial_premium', 'loss_amt', 'claim_counts', 'policy_count']
+    
+    # Calculate derived metrics
+    grouped['avg_premium'] = grouped['commercial_premium'] / grouped['policy_count']
+    grouped['loss_ratio'] = (grouped['loss_amt'] / grouped['commercial_premium'] * 100).round(2)
+    grouped['pure_premium'] = (grouped['loss_amt'] / grouped['exposure']).round(2)
+    grouped['frequency'] = (grouped['claim_counts'] / grouped['exposure']).round(4)
+    grouped['severity'] = (grouped['loss_amt'] / grouped['claim_counts'].replace(0, float('nan'))).round(2)
+    
+    return grouped
+
+
+def portfolio_summary(df: pd.DataFrame) -> dict:
+    """
+    Calculate portfolio-level summary metrics.
+    
+    Args:
+        df: DataFrame with policy data
+    
+    Returns:
+        Dictionary with formatted portfolio metrics
+    """
+    metrics = {
+        'Policy Count': f"{len(df):,}",
+        'Total Exposure': f"{df['exposure'].sum():,.2f}",
+        'Total Claim Counts': f"{df['claim_counts'].sum():,}",
+        'Total Loss Amount': f"${df['loss_amt'].sum():,.2f}",
+        'Total Commercial Premium': f"${df['commercial_premium'].sum():,.2f}",
+        'Average Commercial Premium': f"${(df['commercial_premium'].sum() / len(df)):.2f}",
+        'Loss Ratio': f"{(df['loss_amt'].sum() / df['commercial_premium'].sum() * 100):.2f}%",
+        'Pure Premium': f"${(df['loss_amt'].sum() / df['exposure'].sum()):.2f}"
+    }
+    return metrics
+
+
+def validate_glm_calculation(model, df: pd.DataFrame, rating_structure: dict, tolerance: float = 1.0) -> str:
+    """
+    Validate that GLM predictions match calculate_means_with_factors results.
+    
+    Args:
+        model: Fitted GLM model
+        df: DataFrame with policy data
+        rating_structure: Rating structure JSON
+        tolerance: Maximum allowed difference in dollars
+    
+    Returns:
+        Validation message
+    """
+    glm_predicted_premium = model.predict(df).sum() / df['policy_id'].count()
+    calc_predicted_premium = calculate_means_with_factors(df, rating_structure).sum() / df['policy_id'].count()
+    difference = abs(glm_predicted_premium - calc_predicted_premium)
+    
+    if difference < tolerance:
+        return f"✅ Validation OK - Difference: ${difference:.4f} (< ${tolerance:.2f})"
+    else:
+        return f"❌ Validation FAILED - Difference: ${difference:.4f} (>= ${tolerance:.2f})"
+
+
 def aggregate_by_group(df: pd.DataFrame, group_var: str, agg_cols: List[str]) -> pd.DataFrame:
     """Aggregate specified columns by grouping variable, summing values."""
     available_cols = {col: 'sum' for col in agg_cols if col in df.columns}
@@ -359,17 +470,14 @@ def glm_to_rating_structure(model, selected_vars: List[str], data: pd.DataFrame)
             "value": round(base_premium, 2)
         },
         "relativities": {},
-        "adjustment_info": {
-            "family": "Poisson",
-            "link": "log",
-            "base_levels": {},
-            "variables_used": selected_vars.copy(),
-            "aic": round(model.aic, 2)
-        }
+        "base_group": ""
     }
     
     # Extract relativities for each variable
     for var in selected_vars:
+        # Remove '_band' suffix for output variable name (to match dataset columns)
+        output_var = var.replace('_band', '')
+        
         # Fixed regex: match parameters that start with C(var, 
         var_params = {param: rel for param, rel in relativities.items() 
                       if param.startswith(f'C({var},') and param != 'Intercept'}
@@ -387,14 +495,19 @@ def glm_to_rating_structure(model, selected_vars: List[str], data: pd.DataFrame)
                 
                 # Set base level to 1.0
                 var_relativities[str(base_level)] = 1.0
-                rating_structure["adjustment_info"]["base_levels"][var] = str(base_level)
+                
+                # Add to base_group string
+                if rating_structure["base_group"]:
+                    rating_structure["base_group"] += f", {output_var}: {base_level}"
+                else:
+                    rating_structure["base_group"] = f"{output_var}: {base_level}"
                 
                 # Add other levels with their relativities
                 for param, relativity in var_params.items():
                     level = param.split('[T.')[-1].replace(']', '')
                     var_relativities[level] = round(relativity, 4)
                 
-                rating_structure["relativities"][var] = var_relativities
+                rating_structure["relativities"][output_var] = var_relativities
     
     return rating_structure
 

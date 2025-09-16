@@ -225,14 +225,44 @@ def relativities_chart(params: pd.Series, ci_lower: pd.Series, ci_upper: pd.Seri
                        var_name: str, base_level: str = None) -> go.Figure:
     """Create chart showing model relativities with confidence intervals."""
     # Filter to just the variable of interest (exclude Intercept)
-    # Use regex=False to avoid regex issues with parentheses
-    var_params = params[params.index.str.contains(f'C({var_name})', regex=False)]
-    var_ci_lower = ci_lower[ci_lower.index.str.contains(f'C({var_name})', regex=False)]
-    var_ci_upper = ci_upper[ci_upper.index.str.contains(f'C({var_name})', regex=False)]
+    # Handle both simple C(var) and C(var, Treatment(...)) patterns
+    # Use more flexible pattern that matches C(var_name followed by either ) or ,
+    pattern = f'C\\({var_name}[,\\)]'
+    var_params = params[params.index.str.contains(pattern, regex=True)]
+    var_ci_lower = ci_lower[ci_lower.index.str.contains(pattern, regex=True)]
+    var_ci_upper = ci_upper[ci_upper.index.str.contains(pattern, regex=True)]
     
-    # Clean up labels (remove C() and variable name prefix)
-    labels = [label.replace(f'C({var_name})[T.', '').replace(']', '') 
-              for label in var_params.index]
+    # Check if we found any parameters for this variable
+    if len(var_params) == 0:
+        # Return empty figure with message
+        fig = go.Figure()
+        fig.update_layout(
+            title=f"No parameters found for variable: {var_name}",
+            xaxis_title=var_name,
+            yaxis_title="Relativity",
+            template='plotly_white',
+            annotations=[
+                dict(
+                    text=f"Variable '{var_name}' not found in model parameters",
+                    xref="paper", yref="paper",
+                    x=0.5, y=0.5, xanchor='center', yanchor='middle',
+                    showarrow=False,
+                    font=dict(size=14)
+                )
+            ]
+        )
+        return fig
+    
+    # Clean up labels - handle both patterns
+    labels = []
+    for label in var_params.index:
+        if '[T.' in label:
+            # Extract the level from patterns like C(var, Treatment(...))[T.level] or C(var)[T.level]
+            clean_label = label.split('[T.')[1].replace(']', '')
+            labels.append(clean_label)
+        else:
+            # Handle other patterns if needed
+            labels.append(label)
     
     # Add base level if provided
     if base_level:
@@ -387,10 +417,10 @@ def premium_delta_histogram(df: pd.DataFrame, delta_col: str = 'premium_delta') 
     # Add vertical line at 0 (no change)
     fig.add_vline(x=0, line_dash="dash", line_color="red")
 
-    # Add mean line
-    mean_delta = df[delta_col].mean()
-    fig.add_vline(x=mean_delta, line_dash="dot", line_color="green", 
-                  annotation_text=f"Mean: {mean_delta:.1f}%")
+    # Add overall change line
+    overall_change = ((df['new_comm_premium'].sum() / df['commercial_premium'].sum()) - 1.0) * 100
+    fig.add_vline(x=overall_change, line_dash="dot", line_color="green", 
+                  annotation_text=f"Overall Change: {overall_change:.1f}%")
 
     fig.update_layout(height=400, showlegend=False, template='plotly_white')
     return fig
@@ -399,8 +429,7 @@ def premium_delta_histogram(df: pd.DataFrame, delta_col: str = 'premium_delta') 
 def retention_analysis_chart(retention_by_var: pd.DataFrame, variable: str) -> go.Figure:
     """Create retention analysis chart with premium change bars and retention rate line."""
     fig = make_subplots(
-        specs=[[{"secondary_y": True}]],
-        subplot_titles=[f"Retention Rate and Premium Change by {variable}"]
+        specs=[[{"secondary_y": True}]]
     )
     
     # Bar chart for average premium delta (primary y-axis)
@@ -432,12 +461,19 @@ def retention_analysis_chart(retention_by_var: pd.DataFrame, variable: str) -> g
     # Update layout
     fig.update_xaxes(title_text=variable)
     fig.update_yaxes(title_text="Average Premium Change (%)", secondary_y=False)
-    fig.update_yaxes(title_text="Retention Rate", secondary_y=True, tickformat='.1%')
+    fig.update_yaxes(title_text="Retention Rate", secondary_y=True, tickformat='.1%', range=[0, 1])
     
     fig.update_layout(
-        title=f"Impact Analysis: {variable}",
+        title=f"Retention Rate and Premium Change by {variable}",
         height=500,
         showlegend=True,
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="right",
+            x=1
+        ),
         hovermode='x unified',
         template='plotly_white'
     )
@@ -472,9 +508,23 @@ def profitability_comparison_chart(grouped_df: pd.DataFrame, var_name: str) -> g
         secondary_y=True
     )
     
-    # Add horizontal line at 100% (break-even)
-    fig.add_hline(y=100, line_dash="dash", line_color="gray", 
-                  annotation_text="Break-even (100%)")
+    # Add horizontal line at 100% (break-even) on secondary y-axis
+    fig.add_shape(
+        type="line",
+        x0=0, x1=1,
+        y0=100, y1=100,
+        xref="paper", yref="y2",  # y2 is the secondary y-axis
+        line=dict(color="gray", width=2, dash="dash")
+    )
+    
+    # Add annotation for break-even line
+    fig.add_annotation(
+        x=0.02, y=100,
+        xref="paper", yref="y2",
+        text="Break-even (100%)",
+        showarrow=False,
+        font=dict(color="gray")
+    )
     
     fig.update_xaxes(title_text=var_name)
     fig.update_yaxes(title_text="Average Premium ($)", secondary_y=False)
