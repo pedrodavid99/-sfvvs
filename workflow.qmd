@@ -185,7 +185,7 @@ print(frequency_dataset[['policy_id', manual_band_var, band_col]].head())
 risk_variables = ['province', 'body_type', 'vehicle_make', 'vehicle_color', 'vehicle_transmission', 'driver_age_band', 'vehicle_age_band', 'horsepower_band']
 
 # Select variables for the frequency model
-selected_vars_freq = ['province', 'body_type', 'vehicle_make', 'driver_age_band', 'vehicle_age_band', 'horsepower_band']
+selected_vars_freq = []
 
 # Build GLM formula with highest-weight base levels
 freq_formula = build_glm_formula(
@@ -387,7 +387,7 @@ print(severity_dataset[['policy_id', manual_band_var, band_col]].head())
 risk_variables = ['province', 'body_type', 'vehicle_make', 'vehicle_color', 'vehicle_transmission', 'driver_age_band', 'vehicle_age_band', 'horsepower_band']
 
 # Select variables for the severity model
-selected_vars_sev = ['province', 'body_type', 'vehicle_make', 'driver_age_band', 'vehicle_age_band', 'horsepower_band']
+selected_vars_sev = []
 
 # Build GLM formula with highest-weight base levels
 sev_formula = build_glm_formula(
