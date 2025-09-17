@@ -15,13 +15,6 @@ Game structure:
 
 ## Market Report
 
-- Total number of insureds: 150,000
-- player_1: 34,337 (22.9%)
-- player_2: 30,306 (20.2%)
-- player_3: 30,980 (20.7%)
-- player_4: 33,409 (22.3%)
-- player_5: 20,968 (14.0%)
-
 | Player | Policies | Market Share | Premium | Losses | LR | Avg Comm Prem/Policy | Loss/Exposure |
 |--------|----------:|-------------:|--------:|-------:|----:|---------------------:|--------------:|
 | 1 | 34,337 | 22.9% | $17,511,096 | $18,264,118 | 104.3% | $509.98 | $560.58 |
